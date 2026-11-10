@@ -58,10 +58,17 @@ notify() {
 }
 
 # Returns 0 if AdGuard is up and actively filtering (queried directly, bypassing the Nest).
+# Retries a few times before giving up: self-querying the host's own LAN IP from the
+# same Mac is known to be flaky (macOS hairpin-routing quirk with Docker Desktop's
+# networking), and a single failed attempt here was triggering needless restarts.
 check_adguard() {
-    local result
-    result="$(dig +time=3 +tries=1 +short "$BLOCKED_TEST_DOMAIN" @"$ADGUARD_IP" 2>/dev/null)"
-    [ "$result" = "0.0.0.0" ]
+    local result i
+    for i in 1 2 3; do
+        result="$(dig +time=3 +tries=1 +short "$BLOCKED_TEST_DOMAIN" @"$ADGUARD_IP" 2>/dev/null)"
+        [ "$result" = "0.0.0.0" ] && return 0
+        [ "$i" -lt 3 ] && sleep 2
+    done
+    return 1
 }
 
 # Returns 0 if the Nest's fallback (secondary) DNS is resolving normal domains for clients.
@@ -129,7 +136,7 @@ main() {
     echo "down" > "$STATUS_FILE"
 
     if [ ! -f "$RESTART_ATTEMPTED_FILE" ]; then
-        notify "⚠️ AdGuard DNS is not responding on $ADGUARD_IP. Attempting automatic restart..."
+        notify "⚠️ AdGuard DNS is not responding on $ADGUARD_IP (failed $BLOCKED_TEST_DOMAIN check after 3 retries). Often caused by Docker Desktop silently rebuilding its VM (e.g. after an update), which can leave UDP port 53 forwarding wedged while the container itself looks fine. Attempting automatic restart..."
         touch "$RESTART_ATTEMPTED_FILE"
 
         docker restart "$CONTAINER_NAME" >> "$LOG_FILE" 2>&1
@@ -144,7 +151,7 @@ main() {
         done
 
         if [ "$recovered" -eq 0 ]; then
-            notify "✅ Restarting the AdGuard container fixed the issue. Service is back up."
+            notify "✅ Restarting the AdGuard container fixed the issue. Verified: $BLOCKED_TEST_DOMAIN now resolves to 0.0.0.0 via $ADGUARD_IP. Service is back up."
             echo "ok" > "$STATUS_FILE"
             rm -f "$RESTART_ATTEMPTED_FILE" "$FALLBACK_NOTIFIED_FILE"
             return
