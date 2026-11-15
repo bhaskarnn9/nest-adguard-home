@@ -8,6 +8,10 @@
 
 set -u
 
+# launchd runs this with a minimal PATH that doesn't include /usr/local/bin or
+# /opt/homebrew/bin, so the `docker` CLI isn't found — add both explicitly.
+export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
+
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE_DIR="$REPO_DIR/data"
 ENV_FILE="$REPO_DIR/config/watchdog.env"
